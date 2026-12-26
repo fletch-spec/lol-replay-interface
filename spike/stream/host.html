@@ -1,0 +1,79 @@
+<!doctype html><meta charset="utf-8"><title>Spike host</title>
+<style>body{font:15px system-ui;background:#12161c;color:#e6e9ef;padding:24px}button{font:inherit;padding:10px 16px}</style>
+<h1>Player</h1><button id="go">Share the League window</button><p id="status">Not sharing</p>
+<script>
+const q = new URLSearchParams(location.search);
+const MBPS = Number(q.get('mbps') || 12), HEIGHT = Number(q.get('height') || 1080);
+// Browsers hide LAN addresses behind mDNS .local names that may not resolve
+// here. --coach-ip fills in the real one for a LAN test.
+const COACH_IP = q.get('coachIp');
+const candidate = (c) => (COACH_IP && c.candidate ? { ...c, candidate: c.candidate.replace(/[\w-]+\.local/, COACH_IP) } : c);
+const status = (t) => { document.getElementById('status').textContent = t; };
+let ws, pc, channel, stream, waiting = [], prev = null;
+const send = (m) => ws.readyState === 1 && ws.send(JSON.stringify(m));
+
+function connect() {
+  ws = new WebSocket(`ws://${location.host}/ws?role=host`);
+  ws.onmessage = async ({ data }) => {
+    const m = JSON.parse(data);
+    if (m.type === 'coach-joined') offer();
+    else if (m.type === 'result' && channel?.readyState === 'open') channel.send(JSON.stringify(m));
+    else if (m.type === 'signal' && pc) {
+      if (m.answer) { await pc.setRemoteDescription(m.answer); for (const c of waiting.splice(0)) await pc.addIceCandidate(c).catch(() => {}); }
+      else if (m.ice) { const c = candidate(m.ice); pc.remoteDescription ? pc.addIceCandidate(c).catch((e) => console.warn('ice', e.message)) : waiting.push(c); }
+    }
+  };
+  ws.onclose = (e) => { if (e.code !== 4000) setTimeout(connect, 1000); };
+}
+
+async function startCapture() {
+  stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 60, max: 60 }, cursor: 'always' }, audio: false });
+  const track = stream.getVideoTracks()[0];
+  track.contentHint = 'motion';
+  status(`Sharing: ${track.label} ${JSON.stringify(track.getSettings())}`);
+  offer();
+  return track.getSettings();
+}
+
+async function offer() {
+  if (!stream) return;
+  if (pc) pc.close();
+  prev = null; waiting = [];
+  const me = pc = new RTCPeerConnection();
+  channel = me.createDataChannel('control');
+  channel.onmessage = ({ data }) => {
+    const m = JSON.parse(data);
+    if (m.type === 'ping') channel.send(JSON.stringify({ type: 'pong', t: m.t, host: performance.timeOrigin + performance.now() }));
+    else if (m.type === 'command') send(m);
+  };
+  const track = stream.getVideoTracks()[0];
+  const tx = me.addTransceiver(track, { direction: 'sendonly', streams: [stream] });
+  const codecs = RTCRtpSender.getCapabilities('video').codecs;
+  const want = (q.get('codec') || 'H264').toUpperCase();
+  tx.setCodecPreferences([...codecs.filter((c) => c.mimeType.toUpperCase() === `video/${want}`.toUpperCase()), ...codecs.filter((c) => c.mimeType.toUpperCase() !== `video/${want}`.toUpperCase())]);
+  me.onicecandidate = (e) => e.candidate && send({ type: 'signal', ice: e.candidate });
+  me.onconnectionstatechange = () => { document.title = `Spike host ${me.connectionState}`; };
+  await me.setLocalDescription();
+  const p = tx.sender.getParameters();
+  p.degradationPreference = 'maintain-framerate';
+  const h = track.getSettings().height || HEIGHT;
+  Object.assign(p.encodings[0], { maxBitrate: MBPS * 1e6, maxFramerate: 60, scaleResolutionDownBy: Math.max(1, h / HEIGHT) });
+  await tx.sender.setParameters(p);
+  send({ type: 'signal', offer: me.localDescription });
+}
+
+setInterval(async () => {
+  if (!pc || pc.connectionState !== 'connected') return;
+  const s = {};
+  (await pc.getStats()).forEach((r) => {
+    if (r.type === 'outbound-rtp' && r.kind === 'video') Object.assign(s, { w: r.frameWidth, h: r.frameHeight, fps: r.framesPerSecond, encoder: r.encoderImplementation, hw: r.powerEfficientEncoder, limit: r.qualityLimitationReason, frames: r.framesEncoded, encTime: r.totalEncodeTime, bytes: r.bytesSent });
+    if (r.type === 'media-source' && r.kind === 'video') s.captureFps = r.framesPerSecond;
+  });
+  if (prev) { s.encodeMs = 1000 * (s.encTime - prev.encTime) / Math.max(1, s.frames - prev.frames); s.mbps = (s.bytes - prev.bytes) * 8 / 1e6; }
+  prev = s;
+  send({ type: 'log', event: 'stats', data: s });
+}, 1000);
+
+document.getElementById('go').onclick = () => startCapture().catch((e) => status(e.message));
+connect();
+</script>
