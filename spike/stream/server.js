@@ -90,15 +90,16 @@ function runCommand(msg) {
   return job;
 }
 
-const pages = { '/host': 'host.html', '/pattern': 'pattern.html', '/': 'coach.html' };
+const pages = { '/host': 'host.html', '/pattern': 'pattern.html', '/': 'coach.html', '/panel.js': 'panel.js' };
+const PUBLIC = new Set(['/', '/panel.js']);
 // tailscale serve also connects from loopback, so check the forwarded headers.
 const isLocal = (req) => LOCAL_HOSTS.has(req.headers.host) && !req.headers['x-forwarded-for'];
 
 const server = http.createServer((req, res) => {
   const { pathname } = new URL(req.url, 'http://x');
   const file = pages[pathname];
-  if (!file || (pathname !== '/' && !isLocal(req))) return res.writeHead(404).end();
-  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
+  if (!file || (!PUBLIC.has(pathname) && !isLocal(req))) return res.writeHead(404).end();
+  res.writeHead(200, { 'Content-Type': `text/${file.endsWith('.js') ? 'javascript' : 'html'}; charset=utf-8`, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
   fs.createReadStream(path.join(__dirname, file)).pipe(res);
 });
 

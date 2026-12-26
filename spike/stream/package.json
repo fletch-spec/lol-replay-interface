@@ -1,0 +1,13 @@
+{
+  "name": "lol-replay-stream-spike",
+  "private": true,
+  "description": "Phase 1 spike: Electron player app.",
+  "main": "electron.js",
+  "scripts": {
+    "player": "electron .",
+    "check": "electron . --check --port 3100", "selftest": "electron . --selftest --port 3100", "timer": "rustc --crate-type cdylib -O -o timer.node timer.rs"
+  },
+  "devDependencies": {
+    "electron": "45.8.2"
+  }
+}

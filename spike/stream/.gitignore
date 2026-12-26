@@ -1,2 +1,5 @@
 # Raw logs hold IP addresses.
 results/
+# Built from timer.rs.
+timer.*
+!timer.rs

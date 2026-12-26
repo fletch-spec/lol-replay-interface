@@ -3,22 +3,61 @@
 Throwaway code that answers one question: can a coach in a plain browser watch
 and control a player's replay with little enough delay? Not wired into `app/`.
 
+- `electron.js` - player app: captures League, runs the server, never takes focus
+- `host.html` / `coach.html` - player and coach pages; both use `panel.js`, the shared video and controls
 - `server.js` - loopback-only server: signalling, link token, allowlisted commands run on the player's side
-- `host.html` - player page: captures the League window, sends it over WebRTC
-- `coach.html` - coach page: video, controls, `Measure`
-- `pattern.html` - timecode window for the self-test
-- `start.js` - starts everything in an isolated Chrome profile
+- `timer.rs` - native helper that keeps capture above 50 fps (see below)
+- `electron-check.js` / `electron-selftest.js`, `pattern.html` - checks with and without League
 
 ```bash
 cd app && npm install && cd ../spike/stream
-node start.js --selftest --port 3100      # no League needed, about 40 s
-node start.js --origin https://<machine>.<tailnet>.ts.net [--coach-ip <LAN IP>]
+npm install && npx install-electron --no && npm run timer   # needs Rust with MSVC
+npm run selftest      # no League needed
+npm run check         # with a replay open
+npx electron . --origin https://<machine>.<tailnet>.ts.net [--coach-ip <LAN IP>]
 ```
 
-The second form needs `tailscale serve` proxying to port 3000. It waits for a
+The last form needs `tailscale serve` proxying to port 3000. It waits for a
 replay, shares League, and prints the coach link.
 
-## Results, 2026-12-26
+## Electron player app, 2026-12-26
+
+Same desktop and replay as below. The coach page ran on the same PC, so these
+have no network delay in them.
+
+| | Result |
+|---|---|
+| Capture, League uncovered / fully covered | 54-56 fps / 54-55 fps |
+| Streaming at 2580x1080, League uncovered / fully covered | 51-55 fps / 50-54 fps, 0 dropped by the decoder |
+| Frames shown on the coach page | 42-48 fps |
+| Click to visible, player / coach, median | 49-58 ms / 97-114 ms |
+| Focus | another app was in front at every sample |
+| Pause from either side | seen by both |
+
+**The player can use the same interface as the coach, with League behind it.**
+League must not be minimised, which stops it drawing (not tested here).
+
+### The 33 fps problem: found and fixed
+
+Capturing this 3440x1440 window takes about 18 ms per frame. Some time after
+launch, Windows timers in the capturing process fall back to 15.6 ms ticks, and
+18 ms rounds up to two ticks: 31 ms, or 32 fps. `timer.rs` keeps 1 ms timers on
+from inside the process.
+
+Two copies capturing the same window at once, 37 s each, start order swapped:
+
+| | Run 1 | Run 2 |
+|---|---|---|
+| With helper | 52-55 fps throughout | 51-54 fps throughout |
+| Without | 52-55, then 32-34 fps | 32-33 fps throughout |
+
+What starts the fallback is unknown; it is not a fixed delay. A web page cannot
+load the helper, so this fix needs an app on the player's side. The coach only
+receives video and can stay in a browser.
+
+## First run in Chrome, 2026-12-26
+
+This used a Chrome runner, since replaced by `electron.js`.
 
 Desktop (Ryzen 7 9700X, RTX 5060, League 3440x1440 borderless, patch 26.24)
 to a laptop (i7-9750H, RTX 2060, 1080p 60 Hz, Wi-Fi 6 at 5 GHz) on the same LAN, about 12 minutes of an ARAM replay.
@@ -36,21 +75,8 @@ to a laptop (i7-9750H, RTX 2060, 1080p 60 Hz, Wi-Fi 6 at 5 GHz) on the same LAN,
 "Click to visible" pauses the replay, toggles the HUD from the coach page and
 times the first changed frame, so it includes League's own response.
 
-**Delay passes** the 300 ms target. **Frame rate fails** the 60 fps target.
-
-### Open: capture sits at 33 fps or about 52 fps
-
-The shared League capture held 32-33 fps for the whole session, while other
-captures of the same window at the same time usually reached 51-55. A given
-setup can land on either. The cause is unknown. Ruled out by test:
-
-- requested frame rate or size, cursor setting, encoding, the peer connection
-- League's draw rate (a second capture was faster at the same moment)
-- the browser window being in front of or behind League
-- the launch flags `start.js` uses
-
-`--webrtc-max-cpu-consumption-percentage` is not in Chrome 159. Next to try:
-Electron's capture, then OBS with MediaMTX.
+**Delay passes** the 300 ms target. **Frame rate fails** the 60 fps target; see the
+fix above.
 
 ### Other findings
 
@@ -63,6 +89,8 @@ Electron's capture, then OBS with MediaMTX.
 - The first connection failed. The coach's browser hid its LAN address behind an
   mDNS `.local` name the player's machine could not resolve. `--coach-ip` works
   around that here; v1 needs STUN and a TURN relay.
+- A test window drawn by the capturing app itself starves the coach's decoder.
+  The self-test runs it as a separate process, as League is.
 - Discord was encoding video at the same time, so the GPU load recorded
   (38% median) is not the cost of this stream.
 
@@ -70,5 +98,5 @@ Electron's capture, then OBS with MediaMTX.
 
 Whether motion looks smooth to a person (the laptop side was checked by a Claude
 session from stills and frame timings), health bars over champions in a fight,
-audio, two different networks, a weaker player PC, exclusive fullscreen, streamer mode
+audio, the Electron app with the laptop, two different networks, a weaker player PC, exclusive fullscreen, streamer mode
 (issue #16), and long sessions.

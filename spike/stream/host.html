@@ -1,6 +1,6 @@
-<!doctype html><meta charset="utf-8"><title>Spike host</title>
-<style>body{font:15px system-ui;background:#12161c;color:#e6e9ef;padding:24px}button{font:inherit;padding:10px 16px}</style>
-<h1>Player</h1><button id="go">Share the League window</button><p id="status">Not sharing</p>
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Spike host</title>
+<body>
+<script src="/panel.js"></script>
 <script>
 const q = new URLSearchParams(location.search);
 const MBPS = Number(q.get('mbps') || 12), HEIGHT = Number(q.get('height') || 1080);
@@ -8,7 +8,8 @@ const MBPS = Number(q.get('mbps') || 12), HEIGHT = Number(q.get('height') || 108
 // here. --coach-ip fills in the real one for a LAN test.
 const COACH_IP = q.get('coachIp');
 const candidate = (c) => (COACH_IP && c.candidate ? { ...c, candidate: c.candidate.replace(/[\w-]+\.local/, COACH_IP) } : c);
-const status = (t) => { document.getElementById('status').textContent = t; };
+const status = (t) => { info.textContent = t; };
+let nextId = 1;
 let ws, pc, channel, stream, waiting = [], prev = null;
 const send = (m) => ws.readyState === 1 && ws.send(JSON.stringify(m));
 
@@ -17,6 +18,8 @@ function connect() {
   ws.onmessage = async ({ data }) => {
     const m = JSON.parse(data);
     if (m.type === 'coach-joined') offer();
+    else if (m.type === 'state') setState(m.state);
+    else if (m.type === 'result' && String(m.id).startsWith('player-')) settle(m);
     else if (m.type === 'result' && channel?.readyState === 'open') channel.send(JSON.stringify(m));
     else if (m.type === 'signal' && pc) {
       if (m.answer) { await pc.setRemoteDescription(m.answer); for (const c of waiting.splice(0)) await pc.addIceCandidate(c).catch(() => {}); }
@@ -26,11 +29,19 @@ function connect() {
   ws.onclose = (e) => { if (e.code !== 4000) setTimeout(connect, 1000); };
 }
 
+// The player's own clicks go straight to the server, not through the coach link.
+function command(name, arg) {
+  const id = `player-${nextId++}`, reply = pending(id);
+  send({ type: 'command', id, name, arg });
+  return reply;
+}
+
 async function startCapture() {
   stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 60, max: 60 }, cursor: 'always' }, audio: false });
   const track = stream.getVideoTracks()[0];
   track.contentHint = 'motion';
-  status(`Sharing: ${track.label} ${JSON.stringify(track.getSettings())}`);
+  v.srcObject = stream;
+  status(`Sharing ${track.getSettings().width}×${track.getSettings().height}. Waiting for the coach…`);
   offer();
   return track.getSettings();
 }
@@ -74,6 +85,6 @@ setInterval(async () => {
   send({ type: 'log', event: 'stats', data: s });
 }, 1000);
 
-document.getElementById('go').onclick = () => startCapture().catch((e) => status(e.message));
+status('Not sharing yet');
 connect();
-</script>
+</script></body></html>
