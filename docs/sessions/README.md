@@ -49,4 +49,5 @@ See [`TEMPLATE.md`](TEMPLATE.md). Six sections, all short:
 
 Newest first. One line per session.
 
+- [2026-12-27 - Coach streaming, built here, moved to rofl-vision](2026-12-27-01-coach-streaming-moves-to-rofl-vision.md) - a streaming spike worked, then turned out to belong in a newer repo; ported, tested with a second PC, merged there, and paused.
 - [2026-08-08 - Ship briefs 022-026, then a Firefox detour](2026-08-08-01-briefs-022-026-firefox-detour.md) - queue closed, then a Chromium-only session chased an unreproducible Firefox bug for 30% of its budget before a web search found the real cause.
